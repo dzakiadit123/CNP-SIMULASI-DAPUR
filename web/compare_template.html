@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Perbandingan CNP: tanpa vs dengan perbaikan bid basi</title>
+<style>
+:root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--card:#fff;--border:#d9d8d2;--accent:#2f6fdb;--bad:#c0392b;--ok:#2e8b57;
+ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--fg:#ecebe6;--muted:#9a9993;--card:#212120;--border:#383835;--accent:#6fa3ff;--bad:#ff7b6b;--ok:#5fcf93;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161615;--fg:#ecebe6;--muted:#9a9993;--card:#212120;--border:#383835;--accent:#6fa3ff;--bad:#ff7b6b;--ok:#5fcf93;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:16px}
+h1{font-size:1.2rem;margin:0 0 2px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:.9rem}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+button,select{font:inherit;padding:6px 12px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:6px;cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+input[type=range]{flex:1;min-width:160px}
+.tick{font-variant-numeric:tabular-nums;min-width:110px}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0}
+.panel h2{font-size:1rem;margin:0}
+.cap{color:var(--muted);font-size:.8rem;margin:0 0 8px}
+.final{font-size:.82rem;border:1px dashed var(--border);border-radius:6px;padding:4px 8px;margin-bottom:8px}
+.stats{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.stat{border:1px solid var(--border);border-radius:8px;padding:4px 10px;background:var(--bg)}
+.stat b{display:block;font-size:1rem;font-variant-numeric:tabular-nums}
+.stat span{color:var(--muted);font-size:.75rem}
+.stat.warn b{color:var(--bad)}
+.cooks{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:8px}
+.cook{border:1px solid var(--border);border-radius:8px;padding:8px;background:var(--bg)}
+.cook.down{border-color:var(--bad)}
+.cook h3{margin:0;font-size:.85rem;display:flex;justify-content:space-between}
+.st{font-size:.7rem;color:var(--ok)} .down .st{color:var(--bad)}
+.lbl{color:var(--muted);font-size:.7rem;margin-top:4px}
+.chip{display:inline-block;border:1px solid var(--border);border-left-width:5px;border-radius:5px;padding:0 6px;margin:2px 3px 2px 0;font-size:.75rem;background:var(--card)}
+.k-minuman{border-left-color:#3aa6d9}.k-pembuka{border-left-color:#e0a030}.k-penutup{border-left-color:#c05fb0}.k-utama{border-left-color:#d9603a}
+.idle{color:var(--muted);font-size:.78rem}
+.msgs{border-top:1px solid var(--border);padding-top:6px;min-height:70px}
+.msg{font-size:.8rem;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;min-width:72px;font-size:.7rem;font-weight:600;padding:0 5px;border-radius:4px;margin-right:6px;border:1px solid var(--border)}
+.t-ANNOUNCE{color:var(--accent)}.t-AWARD{color:var(--ok)}.t-FAIL{color:var(--bad)}.t-RESULT{color:var(--ok)}
+.done{color:var(--ok);font-size:.8rem;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Perbandingan CNP: tanpa vs dengan perbaikan bid basi</h1>
+<p class="sub" id="sub"></p>
+<div class="controls">
+  <button class="primary" id="play">Putar</button>
+  <button id="prev" title="Mundur satu tick">&lt;</button>
+  <button id="next" title="Maju satu tick">&gt;</button>
+  <span class="tick" id="tick"></span>
+  <input type="range" id="slider" min="0" value="0">
+  <select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option></select>
+</div>
+<div class="panels" id="panels"></div>
+</main>
+<script>
+const TR = [__TRACE_A__, __TRACE_B__];
+const last = Math.max(...TR.map(t => t.frames.length)) - 1;
+const $ = id => document.getElementById(id);
+const chip = (T, id) => `<span class="chip k-${T.tasks[id].kind}" title="durasi ${T.tasks[id].duration}, tenggat tick ${T.tasks[id].deadline}">T${id} ${T.tasks[id].kind}</span>`;
+
+// akumulasi per tick untuk tiap jejak
+TR.forEach(T => {
+  let nNew = 0, nDone = 0, nMsg = 0;
+  T.cum = T.frames.map(f => {
+    nNew += f.new_tasks.length; nMsg += f.messages.length;
+    nDone += f.messages.filter(m => m.type === "RESULT").length;
+    return {nNew, nDone, nMsg};
+  });
+});
+
+const caption = T => T.config.fix_stale_bids ? "dengan perbaikan bid basi" : "tanpa perbaikan (baseline)";
+$("sub").textContent = `Seed ${TR[0].config.seed} | ${TR[0].config.n_cooks} koki | ${Object.keys(TR[0].tasks).length} pesanan yang sama untuk kedua versi`;
+$("slider").max = last;
+$("panels").innerHTML = TR.map((T, k) => {
+  const m = T.metrics, end = T.frames.length - 1;
+  return `<section class="panel"><h2>${T.label}</h2><p class="cap">${caption(T)}</p>
+    <div class="final">Hasil akhir: selesai tick ${end} | tepat waktu ${(m.on_time_rate * 100).toFixed(0)}% | rata-rata ${m.mean_completion_time_pen.toFixed(1)} tick</div>
+    <div class="stats" id="st${k}"></div><div class="cooks" id="co${k}"></div>
+    <div class="msgs" id="ms${k}"></div></section>`;
+}).join("");
+
+function groupMsgs(msgs) {
+  const out = [], seen = {};
+  msgs.forEach(m => {
+    if (m.type === "ANNOUNCE") {
+      const key = "A" + m.task;
+      if (!seen[key]) { seen[key] = {type: m.type, from: m.from, to: "semua koki", task: m.task}; out.push(seen[key]); }
+    } else out.push(m.to === undefined ? m : {type: m.type, from: m.from, to: m.to, task: m.task});
+  });
+  return out;
+}
+
+function renderPanel(k, i) {
+  const T = TR[k], end = T.frames.length - 1, j = Math.min(i, end), f = T.frames[j], c = T.cum[j];
+  const maxQ = Math.max(...f.cooks.map(x => x.queue.length));
+  const finished = i > end;
+  $("st" + k).innerHTML = [["Pesanan masuk", c.nNew, ""], ["Selesai", c.nDone, ""], ["Pesan terkirim", c.nMsg, ""],
+    ["Antrean terpanjang", maxQ, maxQ >= 3 ? " warn" : ""]]
+    .map(([l, v, cls]) => `<div class="stat${cls}"><b>${v}</b><span>${l}</span></div>`).join("")
+    + (finished ? `<span class="done">Selesai pada tick ${end}</span>` : "");
+  $("co" + k).innerHTML = f.cooks.map((x, n) => {
+    const down = x.status === "DOWN", sp = T.cooks[n].specialty;
+    return `<div class="cook${down ? " down" : ""}"><h3>${x.id}<span class="st">${down ? "MATI" : "aktif"}</span></h3>
+      <div class="idle">Spesialisasi: ${sp.length ? sp.join(", ") : "tidak ada"}</div>
+      <div class="lbl">Dikerjakan</div>${x.current !== null ? chip(T, x.current) : '<span class="idle">menganggur</span>'}
+      <div class="lbl">Antrean (${x.queue.length})</div>${x.queue.length ? x.queue.map(id => chip(T, id)).join("") : '<span class="idle">kosong</span>'}</div>`;
+  }).join("");
+  const msgs = finished ? [] : groupMsgs(f.messages.map(m => ({type: m.type, from: m.from, to: m.to, task: m.task})));
+  $("ms" + k).innerHTML = msgs.length ? msgs.map(m =>
+    `<div class="msg"><span class="badge t-${m.type}">${m.type}</span>${m.from} &rarr; ${m.to} (tugas ${m.task})</div>`).join("")
+    : '<span class="idle">tidak ada pesan pada tick ini</span>';
+}
+
+let idx = 0, timer = null;
+function go(i) { idx = Math.max(0, Math.min(last, i)); $("tick").textContent = `Tick ${idx} / ${last}`; $("slider").value = idx; TR.forEach((_, k) => renderPanel(k, idx)); }
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "Putar"; }
+function start() {
+  if (idx >= last) go(0);
+  $("play").textContent = "Jeda";
+  timer = setInterval(() => { if (idx >= last) return stop(); go(idx + 1); }, 700 / Number($("speed").value));
+}
+$("play").onclick = () => timer ? stop() : start();
+$("next").onclick = () => { stop(); go(idx + 1); };
+$("prev").onclick = () => { stop(); go(idx - 1); };
+$("slider").oninput = e => { stop(); go(Number(e.target.value)); };
+$("speed").onchange = () => { if (timer) { stop(); start(); } };
+go(0);
+</script>
+</body>
+</html>

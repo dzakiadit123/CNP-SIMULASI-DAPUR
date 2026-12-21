@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Replay Simulasi CNP: Dapur Restoran</title>
+<style>
+:root{--bg:#fafaf8;--fg:#1d1d1b;--muted:#6b6b66;--card:#fff;--border:#d9d8d2;--accent:#2f6fdb;--bad:#c0392b;--ok:#2e8b57;
+ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--fg:#ecebe6;--muted:#9a9993;--card:#212120;--border:#383835;--accent:#6fa3ff;--bad:#ff7b6b;--ok:#5fcf93;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161615;--fg:#ecebe6;--muted:#9a9993;--card:#212120;--border:#383835;--accent:#6fa3ff;--bad:#ff7b6b;--ok:#5fcf93;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font-size:1.2rem;margin:0 0 2px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:.9rem}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+button,select{font:inherit;padding:6px 12px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:6px;cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+input[type=range]{flex:1;min-width:160px}
+.tick{font-variant-numeric:tabular-nums;min-width:110px}
+.stats{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:6px 12px}
+.stat b{display:block;font-size:1.1rem;font-variant-numeric:tabular-nums}
+.stat span{color:var(--muted);font-size:.8rem}
+.cooks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.cook{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px}
+.cook.down{border-color:var(--bad)}
+.cook h3{margin:0;font-size:.95rem;display:flex;justify-content:space-between}
+.st{font-size:.75rem;color:var(--ok)} .down .st{color:var(--bad)}
+.spec{color:var(--muted);font-size:.78rem;margin:2px 0 8px}
+.lbl{color:var(--muted);font-size:.75rem;margin-top:6px}
+.chip{display:inline-block;border:1px solid var(--border);border-left-width:5px;border-radius:5px;padding:1px 7px;margin:2px 3px 2px 0;font-size:.8rem;background:var(--bg)}
+.k-minuman{border-left-color:#3aa6d9}.k-pembuka{border-left-color:#e0a030}.k-penutup{border-left-color:#c05fb0}.k-utama{border-left-color:#d9603a}
+.idle{color:var(--muted);font-size:.85rem}
+.log{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;min-height:90px}
+.log h3{margin:0 0 6px;font-size:.9rem}
+.msg{font-size:.85rem;font-variant-numeric:tabular-nums;padding:1px 0}
+.badge{display:inline-block;min-width:76px;font-size:.72rem;font-weight:600;padding:0 6px;border-radius:4px;margin-right:6px;border:1px solid var(--border)}
+.t-ANNOUNCE{color:var(--accent)}.t-AWARD{color:var(--ok)}.t-FAIL{color:var(--bad)}.t-RESULT{color:var(--ok)}
+</style>
+</head>
+<body>
+<main>
+<h1>Replay simulasi: dapur restoran</h1>
+<p class="sub" id="sub"></p>
+<div class="controls">
+  <button class="primary" id="play">Putar</button>
+  <button id="prev" title="Mundur satu tick">&lt;</button>
+  <button id="next" title="Maju satu tick">&gt;</button>
+  <span class="tick" id="tick"></span>
+  <input type="range" id="slider" min="0" value="0">
+  <select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option></select>
+</div>
+<div class="stats" id="stats"></div>
+<div class="cooks" id="cooks"></div>
+<div class="log"><h3>Pesan yang dikirim pada tick ini</h3><div id="msgs"></div></div>
+</main>
+<script>
+const T = __TRACE_JSON__;
+const F = T.frames, last = F.length - 1;
+const $ = id => document.getElementById(id);
+const chip = id => `<span class="chip k-${T.tasks[id].kind}" title="durasi ${T.tasks[id].duration}, tenggat tick ${T.tasks[id].deadline}">T${id} ${T.tasks[id].kind}</span>`;
+
+// akumulasi per tick: pesanan masuk, selesai, jumlah pesan
+const cum = []; let nNew = 0, nDone = 0, nMsg = 0;
+F.forEach(f => {
+  nNew += f.new_tasks.length; nMsg += f.messages.length;
+  nDone += f.messages.filter(m => m.type === "RESULT").length;
+  cum.push({nNew, nDone, nMsg});
+});
+
+$("sub").textContent = `Metode: ${T.label} | ${T.config.n_cooks} koki | seed ${T.config.seed} | ${Object.keys(T.tasks).length} pesanan`;
+$("slider").max = last;
+
+function groupMsgs(msgs) {
+  const out = [], seen = {};
+  msgs.forEach(m => {
+    if (m.type === "ANNOUNCE") {
+      const k = "A" + m.task;
+      if (!seen[k]) { seen[k] = {type: m.type, from: m.from, to: "semua koki", task: m.task}; out.push(seen[k]); }
+    } else out.push({type: m.type, from: m.from, to: m.to, task: m.task});
+  });
+  return out;
+}
+
+function render(i) {
+  const f = F[i], c = cum[i];
+  $("tick").textContent = `Tick ${f.tick} / ${F[last].tick}`;
+  $("slider").value = i;
+  $("stats").innerHTML = [["Pesanan masuk", c.nNew], ["Selesai", c.nDone], ["Pesan terkirim", c.nMsg]]
+    .map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+  $("cooks").innerHTML = f.cooks.map((k, j) => {
+    const info = T.cooks[j], down = k.status === "DOWN";
+    return `<div class="cook${down ? " down" : ""}"><h3>${k.id}<span class="st">${down ? "MATI" : "aktif"}</span></h3>
+      <div class="spec">Spesialisasi: ${info.specialty.length ? info.specialty.join(", ") : "tidak ada"}</div>
+      <div class="lbl">Dikerjakan</div>${k.current !== null ? chip(k.current) : '<span class="idle">menganggur</span>'}
+      <div class="lbl">Antrean (${k.queue.length})</div>${k.queue.length ? k.queue.map(chip).join("") : '<span class="idle">kosong</span>'}</div>`;
+  }).join("");
+  const msgs = groupMsgs(f.messages);
+  $("msgs").innerHTML = msgs.length ? msgs.map(m =>
+    `<div class="msg"><span class="badge t-${m.type}">${m.type}</span>${m.from} &rarr; ${m.to} (tugas ${m.task})</div>`).join("")
+    : '<span class="idle">tidak ada pesan</span>';
+}
+
+let idx = 0, timer = null;
+function go(i) { idx = Math.max(0, Math.min(last, i)); render(idx); }
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "Putar"; }
+function start() {
+  if (idx >= last) go(0);
+  $("play").textContent = "Jeda";
+  timer = setInterval(() => { if (idx >= last) return stop(); go(idx + 1); }, 700 / Number($("speed").value));
+}
+$("play").onclick = () => timer ? stop() : start();
+$("next").onclick = () => { stop(); go(idx + 1); };
+$("prev").onclick = () => { stop(); go(idx - 1); };
+$("slider").oninput = e => { stop(); go(Number(e.target.value)); };
+$("speed").onchange = () => { if (timer) { stop(); start(); } };
+go(0);
+</script>
+</body>
+</html>
